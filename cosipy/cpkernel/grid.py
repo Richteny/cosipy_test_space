@@ -36,6 +36,7 @@ minimum_snowfall = Constants.minimum_snowfall
 minimum_snow_layer_height = Constants.minimum_snow_layer_height
 remesh_method = Constants.remesh_method
 ice_density = Constants.ice_density
+air_density = Constants.air_density
 water_density = Constants.water_density
 albedo_method = Constants.albedo_method
 maximum_snow_layer_height = Constants.maximum_snow_layer_height
@@ -280,6 +281,20 @@ class Grid:
         #
         new_hydro_year = self.get_node_hydro_year(idx) if m0 >= m1 else self.get_node_hydro_year(idx + 1)
 
+        # Safeguard: averaging must not turn an ice layer into snow (it would count the whole layer as snow:
+        # SNOWHEIGHT jump without the surface rising, snow albedo on bare ice). Thin snow on ice is merged by
+        # merge_into_ice instead; if a merge here would still do it, stop.
+        rho0 = self.get_node_density(idx)
+        rho1 = self.get_node_density(idx + 1)
+        h0 = self.get_node_height(idx)
+        h1 = self.get_node_height(idx + 1)
+        rho_new = (ice_density * new_ice_fraction + water_density * new_liquid_water_content
+                   + air_density * new_air_porosity)
+        ice_layer_thicker = ((rho0 >= snow_ice_threshold) and (rho1 < snow_ice_threshold) and (h0 >= h1)) or (
+            (rho1 >= snow_ice_threshold) and (rho0 < snow_ice_threshold) and (h1 > h0))
+        if ice_layer_thicker and (rho_new < snow_ice_threshold):
+            raise ValueError("Grid.merge_nodes: merging would turn an ice layer into snow (density < snow_ice_threshold)")
+
         # Update node properties
         self.update_node(
             idx,
@@ -293,6 +308,37 @@ class Grid:
 
         # Remove the second layer
         self.remove_node([idx + 1])
+
+    def merge_into_ice(self, src: int, dst: int):
+        """Merge a thin snow layer into the neighbouring ice layer, as ice.
+
+        Used by the Lagrangian remeshing for layers thinner than ``minimum_snow_layer_height`` (the last remnant of a
+        melting snow layer, or a snowfall thinner than that) that lie on, or under, an ice layer. ``merge_nodes``
+        averages the volume fractions, so every such merge lowers the density of the (often 0.5-1 m thick) ice layer
+        a little; after enough merges it drops below ``snow_ice_threshold`` and the whole ice layer counts as snow
+        (SNOWHEIGHT jumps without the surface rising, snow albedo and aging on bare ice). Here the snow's ice mass is
+        added at the ice layer's own ice fraction (the layer gets thicker, its density does not change), liquid water
+        is added by volume (it drains in percolation in the same time step) and the temperature is mass weighted.
+        Mass is conserved; only the snow's air volume is lost (surface ~0.3 mm lower per 0.5 mm of fresh snow).
+        The thin layer exists, and acts on the albedo, exactly as long as before; only its mass is treated differently.
+
+        Args:
+            src: Index of the thin snow layer (removed).
+            dst: Index of the neighbouring ice layer (src - 1 or src + 1).
+        """
+        h_s = self.get_node_height(src)
+        h_d = self.get_node_height(dst)
+        icf_s = self.get_node_ice_fraction(src)
+        icf_d = self.get_node_ice_fraction(dst)
+        h_new = h_d + icf_s * h_s / icf_d
+        water = self.get_node_liquid_water_content(src) * h_s + self.get_node_liquid_water_content(dst) * h_d
+        m_s = icf_s * h_s
+        m_d = icf_d * h_d
+        T_new = (m_s * self.get_node_temperature(src) + m_d * self.get_node_temperature(dst)) / (m_s + m_d)
+        Tavg_new = (m_s * self.get_node_average_temperature(src) + m_d * self.get_node_average_temperature(dst)) \
+            / (m_s + m_d)
+        self.update_node(dst, h_new, T_new, icf_d, water / h_new, Tavg_new, self.get_node_hydro_year(dst))
+        self.remove_node([src])
 
     def correct_layer(self, idx: int, min_height: float):
         """Adjust the height of a given layer.
@@ -554,12 +600,19 @@ class Grid:
         #for i in range(len(indices) - 1, -1, -1): # backwards loop to avoid index misalignment
         #    idx = indices[i]
         #    self.remove_node([idx])        
+        # A thin snow layer next to an ice layer goes into the ice as ice (merge_into_ice): averaging it in with
+        # merge_nodes slowly dilutes the ice layer until it counts as snow. Note: snowfall thinner than
+        # minimum_snow_layer_height is merged at the next remeshing, so minimum_snowfall below that has no effect
+        # beyond adding the mass.
         indices = np.where(np.asarray(self.get_height()) < minimum_snow_layer_height)[0]
         for i in range(len(indices) -1, -1, -1):
             idx = indices[i]
             if self.get_number_layers() < 2:
                 break
-            if idx < self.get_number_layers() -1:
+            nb = idx + 1 if idx < self.get_number_layers() - 1 else idx - 1      # layer it is merged into
+            if (self.get_node_density(idx) < snow_ice_threshold) and (self.get_node_density(nb) >= snow_ice_threshold):
+                self.merge_into_ice(idx, nb)
+            elif nb > idx:
                 self.merge_nodes(idx)
             else:
                 self.merge_nodes(idx - 1)

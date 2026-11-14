@@ -21,6 +21,7 @@ t_star_K = Constants.t_star_K
 # S_alpha = 10 kg m-2), integrated exactly over the time step.
 # albedo_refresh_swe <= 0 (or missing in constants.toml) = standard COSIPY: full reset to the fresh-snow albedo at
 # every snowfall event. Also sets the refresh of the fresh layer when albedo_memory = true (see below).
+# Calibratable through opt_dict[27] (COSIPY.main argument albedo_refresh_swe); constants.toml is the default.
 albedo_refresh_swe = float(getattr(Constants, "albedo_refresh_swe", 0.0))
 # Albedo memory of the surface below a fresh snow layer (Bougamont05; albedo_memory = true in constants.toml).
 # Closes the TODO in method_Bougamont ("account for disappearance of uppermost fresh snow layer"). Oerlemans & Knap
@@ -35,17 +36,23 @@ albedo_refresh_swe = float(getattr(Constants, "albedo_refresh_swe", 0.0))
 #   - melt and sublimation thin the fresh layer (tracked in cosipy_core); when it is gone, the stored albedo returns
 #   - at h_fresh > 3 d* the surface below contributes < 5 % (Oerlemans & Knap 1998) -> the fresh layer becomes the
 #     snowpack and the stored albedo is dropped
-# With albedo_refresh_swe > 0 (memory + FSM refresh), a snowfall refreshes the current snow albedo by the share
-# 1 - exp(-SWE / albedo_refresh_swe) instead of the full reset. That share already contains the contribution of the
-# surface below, so the exp(-h_fresh / d*) blend is not applied on top (it would count thin snow twice); the
-# memory is the stored albedo that returns when the fresh snow is gone. Merge at fresh SWE > 3 albedo_refresh_swe
-# (surface below < 5 %, same convention as 3 d*).
+# With albedo_refresh_swe > 0 (memory + FSM refresh), the stored albedo shows through the fresh layer by the mass of
+# fresh snow left: snow albedo = a_under + (1 - exp(-m / albedo_refresh_swe)) * (a_fresh_layer - a_under), with m the
+# remaining fresh-layer SWE. At the snowfall this equals the FSM refresh of a_under by 1 - exp(-SWE / S); as melt and
+# sublimation thin the fresh layer (m decreases, tracked in cosipy_core) the albedo returns smoothly to a_under and
+# reaches it continuously at m = 0 (before 12 Nov 2026 the refresh was applied once to the state, so the albedo kept
+# the refreshed value while the layer thinned and dropped to a_under in one step when it was gone). The fresh layer's
+# own albedo ages with t*; a further snowfall onto it refreshes it by 1 - exp(-SWE / S). That share already contains
+# the contribution of the surface below, so the exp(-h_fresh / d*) blend is not applied on top (it would count thin
+# snow twice). Merge at fresh SWE > 3 albedo_refresh_swe (surface below < 5 %, same convention as 3 d*); the snowpack
+# then continues with the blended albedo (no jump).
+# In both branches the snow albedo state is the albedo of the fresh layer while one exists, else of the snowpack.
 # No new parameter. With albedo_memory = false the results are identical to before.
 albedo_memory = bool(getattr(Constants, "albedo_memory", False))
 MEMORY_MERGE_DEPTH_FACTOR = 3.0
 # Superimposed ice (superimposed_ice = true, see refreezing.py): while superimposed ice formed by refreezing lies at
 # the surface, bare ice and the surface below thin snow have albedo_superimposed_ice instead of albedo_ice
-# (fixed value, not calibrated; albedo_ice itself is unchanged). No model precedent was found for a separate
+# (default from constants.toml, calibratable through opt_dict[28]; albedo_ice itself is unchanged). No model precedent was found for a separate
 # superimposed-ice albedo; the value is set from Landsat (Dongkemadi tongue after refreezing events, ~0.45-0.6).
 albedo_superimposed_ice = float(getattr(Constants, "albedo_superimposed_ice", 0.6))
 # Snow albedo on bare ice (Bougamont05; bug fix 27 Oct 2026, always on). The snow albedo is a state carried from step
@@ -103,11 +110,23 @@ def updateAlbedo(
         t_star_dry = Constants.t_star_dry
         t_star_wet = Constants.t_star_wet
         t_star_K = Constants.t_star_K
+    # 27: albedo_refresh_swe, 28: albedo_superimposed_ice (calibratable; older/shorter opt_dicts and opt_dict = None
+    # use constants.toml / the module defaults, as before)
+    refresh_swe = albedo_refresh_swe
+    si_albedo = albedo_superimposed_ice
+    if opt_dict is not None and len(opt_dict) > 28:
+        if opt_dict[27] is not None:
+            refresh_swe = float(opt_dict[27])
+        if opt_dict[28] is not None:
+            si_albedo = float(opt_dict[28])
 
-    albedo_below = None                                # None: the module-level albedo_ice (as before)
+    # Surface below thin snow: the ice albedo of this run (opt_dict or constants.toml). Before 12 Nov 2026 this was
+    # None, so get_albedo_with_decay fell back to the module-level Constants.albedo_ice: with opt_dict (calibration)
+    # the calibrated alb_ice only reached bare ice, while thin snow blended towards the constants.toml value.
+    albedo_below = albedo_ice
     if superimposed:
-        albedo_ice = albedo_superimposed_ice
-        albedo_below = albedo_superimposed_ice
+        albedo_ice = si_albedo
+        albedo_below = si_albedo
 
     albedo_allowed = ["Oerlemans98", "Bougamont05"]
     if albedo_method == "Oerlemans98":
@@ -116,7 +135,7 @@ def updateAlbedo(
     elif albedo_method == "Bougamont05":
         alphaMod, albedo_snow = method_Bougamont(GRID, surface_temperature, albedo_snow, albedo_ice, albedo_fresh_snow,
                                                  albedo_firn, albedo_mod_snow_depth, t_star_wet, t_star_dry, t_star_K,
-                                                 fresh_swe, memory_state, albedo_below)
+                                                 fresh_swe, memory_state, albedo_below, refresh_swe)
     else:
         error_message = (
             f'Albedo method = "{albedo_method}"',
@@ -128,53 +147,20 @@ def updateAlbedo(
     return alphaMod, albedo_snow
 
 
-def get_surface_properties(GRID) -> tuple:
+def get_surface_properties(GRID, aging_days: float = None) -> tuple:
     """Get snowpack properties.
 
     Args:
         GRID (Grid): Glacier data structure.
+        aging_days: Oerlemans aging scale [days] for the check below (None = albedo_mod_snow_aging of
+            constants.toml). Pass the calibrated value (opt_dict[4]) so the check uses the same scale as the albedo.
 
     Returns:
         tuple[float, float, float]: Height and timestamp of fresh snow,
         and the hours elapsed since the last snowfall.
     """
-
-    # Get hours since the last snowfall
-    # First get fresh snow properties (height and timestamp)
-    fresh_snow_height, fresh_snow_timestamp, _ = GRID.get_fresh_snow_props()
-
-    # Get time difference between last snowfall and now
-    hours_since_snowfall = fresh_snow_timestamp / 3600.0
-
-    """If fresh snow disappears faster than the snow ageing scale then
-    set the hours_since_snowfall to the old values of the underlying
-    snowpack."""
-    if (hours_since_snowfall < (albedo_mod_snow_aging * 24)) & (
-        fresh_snow_height <= 0.0
-    ):
-        GRID.set_fresh_snow_props_to_old_props()
-        (
-            fresh_snow_height,
-            fresh_snow_timestamp,
-            _,
-        ) = GRID.get_fresh_snow_props()
-
-        # Update time difference between last snowfall and now
-        hours_since_snowfall = fresh_snow_timestamp / 3600.0
-
-    return fresh_snow_height, fresh_snow_timestamp, hours_since_snowfall
-
-
-def get_surface_properties(GRID) -> tuple:
-    """Get snowpack properties.
-
-    Args:
-        GRID (Grid): Glacier data structure.
-
-    Returns:
-        tuple[float, float, float]: Height and timestamp of fresh snow,
-        and the hours elapsed since the last snowfall.
-    """
+    if aging_days is None:
+        aging_days = albedo_mod_snow_aging
 
     # Get hours since the last snowfall
     # First get fresh snow properties (height and timestamp)
@@ -186,7 +172,7 @@ def get_surface_properties(GRID) -> tuple:
     # If fresh snow disappears faster than the snow ageing scale then
     # set the hours_since_snowfall to the old values of the underlying
     # snowpack
-    if (hours_since_snowfall < (albedo_mod_snow_aging * 24)) & (
+    if (hours_since_snowfall < (aging_days * 24)) & (
         fresh_snow_height <= 0.0
     ):
         GRID.set_fresh_snow_props_to_old_props()
@@ -258,7 +244,7 @@ def method_Oerlemans(GRID, albedo_ice: float, albedo_fresh_snow: float, albedo_f
     Returns:
         Surface albedo.
     """
-    _, _, hours_since_snowfall = get_surface_properties(GRID)
+    _, _, hours_since_snowfall = get_surface_properties(GRID, albedo_mod_snow_aging)
 
     
     #Parse params locally
@@ -287,7 +273,7 @@ def method_Oerlemans(GRID, albedo_ice: float, albedo_fresh_snow: float, albedo_f
 
 def method_Bougamont(GRID, surface_temperature, albedo_snow, albedo_ice: float, albedo_fresh_snow: float, 
                      albedo_firn: float, albedo_mod_snow_depth: float, t_star_wet: float, t_star_dry: float, t_star_K: float,
-                     fresh_swe: float = 0.0, memory_state=None, albedo_below=None):
+                     fresh_swe: float = 0.0, memory_state=None, albedo_below=None, albedo_refresh_swe=None):
     """Get surface and snow albedos using method from Bougamont (2005).
 
     Args:
@@ -301,6 +287,7 @@ def method_Bougamont(GRID, surface_temperature, albedo_snow, albedo_ice: float, 
         fresh_swe: Snowfall of this time step [kg m-2].
         memory_state (list): [stored snow albedo below the fresh layer (nan = none), fresh-layer SWE [kg m-2],
             fresh-layer height [m]], updated in place; None = no memory (see albedo_memory at the top of this module).
+        albedo_refresh_swe: refresh mass scale S [kg m-2] (opt_dict[27]); None = module value from constants.toml.
 
     Returns:
         tuple[float, float]: Updated surface and snow albedos. With memory, the snow albedo is the albedo of the
@@ -309,6 +296,8 @@ def method_Bougamont(GRID, surface_temperature, albedo_snow, albedo_ice: float, 
     TODO (original): Account for disappearance of uppermost fresh snow layer is
     difficult due to non-constant decay rate. -> addressed by the optional albedo memory (albedo_memory).
     """
+    if albedo_refresh_swe is None:
+        albedo_refresh_swe = globals()["albedo_refresh_swe"]
     use_memory = memory_state is not None
     # Get hours since the last snowfall
     # First get fresh snow properties (height and timestamp)
@@ -350,21 +339,31 @@ def method_Bougamont(GRID, surface_temperature, albedo_snow, albedo_ice: float, 
             albedo_under, swe_fresh, h_fresh = memory_state[0], memory_state[1], memory_state[2]
             d_star = albedo_mod_snow_depth / 100.0                     # [m]
             if not np.isnan(albedo_under) and swe_fresh <= 0.0:
-                # fresh layer melted / sublimated away: the stored surface returns
+                # fresh layer melted / sublimated away: the stored surface returns (continuous in the refresh
+                # branch, where its weight 1 - exp(-m / S) has already gone to zero with m)
                 albedo_snow, albedo_under, swe_fresh, h_fresh = albedo_under, np.nan, 0.0, 0.0
             if hours_since_snowfall == 0 and fresh_swe > 0.0:
                 d_new, _, _ = GRID.get_fresh_snow_props()          # this step's fresh snow height [m]
                 if np.isnan(albedo_under) and (h - d_new) > 0.0:
-                    albedo_under = albedo_snow                     # new event on an existing snowpack: store it
+                    # new event on an existing snowpack: store its albedo; the fresh layer is new snow
+                    albedo_under = albedo_snow
                     swe_fresh, h_fresh = 0.0, 0.0
-                if albedo_refresh_swe > 0.0:
-                    # mass-weighted refresh (FSM) of the current snow albedo
+                    albedo_snow = albedo_fresh_snow
+                elif albedo_refresh_swe > 0.0:
+                    # snowfall onto an existing fresh layer (or bare ice, where albedo_snow is fresh already):
+                    # mass-weighted refresh (FSM) of the fresh layer's albedo
                     w = 1.0 - np.exp(-fresh_swe / albedo_refresh_swe)
                     albedo_snow = albedo_snow + w * (albedo_fresh_snow - albedo_snow)
                 else:
                     albedo_snow = albedo_fresh_snow                # fresh layer reset (Oerlemans & Knap 1998)
                 if not np.isnan(albedo_under):
                     swe_fresh, h_fresh = swe_fresh + fresh_swe, h_fresh + d_new
+            # snow albedo seen at the surface while a fresh layer covers the stored surface (refresh branch):
+            # the stored albedo shows through by the fresh mass left
+            albedo_eff = albedo_snow
+            if not np.isnan(albedo_under) and albedo_refresh_swe > 0.0:
+                w_left = 1.0 - np.exp(-swe_fresh / albedo_refresh_swe)
+                albedo_eff = albedo_under + w_left * (albedo_snow - albedo_under)
             if albedo_refresh_swe > 0.0:
                 # refresh share 1 - exp(-SWE/S) > 95 % at SWE > 3 S: the surface below no longer matters
                 merged = swe_fresh > MEMORY_MERGE_DEPTH_FACTOR * albedo_refresh_swe
@@ -372,14 +371,16 @@ def method_Bougamont(GRID, surface_temperature, albedo_snow, albedo_ice: float, 
                 # optically thick (< 5 % from below, Oerlemans & Knap 1998)
                 merged = h_fresh > MEMORY_MERGE_DEPTH_FACTOR * d_star
             if not np.isnan(albedo_under) and merged:
+                albedo_snow = albedo_eff                           # the snowpack continues with the blend (no jump)
                 albedo_under, swe_fresh, h_fresh = np.nan, 0.0, 0.0   # the fresh layer becomes the snowpack
+                albedo_eff = albedo_snow
             memory_state[0], memory_state[1], memory_state[2] = albedo_under, swe_fresh, h_fresh
             if not np.isnan(albedo_under) and albedo_refresh_swe <= 0.0:
                 h_old = max(h - h_fresh, 0.0)
                 a_below = albedo_under + (albedo_ice - albedo_under) * np.exp(-h_old / d_star)
                 alphaMod = albedo_snow + (a_below - albedo_snow) * np.exp(-h_fresh / d_star)
             else:
-                alphaMod = get_albedo_with_decay(snow_albedo=albedo_snow, snow_height=h,
+                alphaMod = get_albedo_with_decay(snow_albedo=albedo_eff, snow_height=h,
                                                  albedo_mod_snow_depth=albedo_mod_snow_depth,
                                                  albedo_below=albedo_below)
             return float(alphaMod), albedo_snow

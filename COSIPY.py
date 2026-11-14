@@ -71,6 +71,8 @@ def main(lr_T=0.0, lr_RRR=None, lr_RH=0.0, RRR_factor=Constants.mult_factor_RRR,
          bias_LWin_summer = getattr(Constants, "bias_LWin_summer", None),
          bias_LWin_winter = getattr(Constants, "bias_LWin_winter", None),
          precip_peak_elevation = None,
+         albedo_refresh_swe = float(getattr(Constants, "albedo_refresh_swe", 0.0)),
+         albedo_superimposed_ice = float(getattr(Constants, "albedo_superimposed_ice", 0.6)),
          count=""):
 
     Config()
@@ -104,7 +106,8 @@ def main(lr_T=0.0, lr_RRR=None, lr_RH=0.0, RRR_factor=Constants.mult_factor_RRR,
                 bias_LWIN, WS_factor, bias_T2, t_wet, t_dry, t_K, minimum_snowfall, rrr_factor_summer, rrr_factor_winter,
                 bias_T2_summer, bias_T2_winter,   # 21, 22: seasonal T2 bias (JJAS / Oct-May); both set -> replace bias_T2
                 float(lr_RRR), float(precip_peak_elevation),   # 23, 24: precipitation profile (applied in main)
-                bias_LWin_summer, bias_LWin_winter)  # 25, 26: seasonal LWin offset (JJAS / Oct-May); both set -> replace bias_LWin
+                bias_LWin_summer, bias_LWin_winter,  # 25, 26: seasonal LWin offset (JJAS / Oct-May); both set -> replace bias_LWin
+                float(albedo_refresh_swe), float(albedo_superimposed_ice))  # 27, 28: albedo refresh mass scale [kg m-2], superimposed-ice albedo
     #0 to 5 - base, 6 center snow , 7 spreadsnow, 8 to 10 roughness length 
     #opt_dict=None
     lapse_T = float(lr_T)
@@ -609,7 +612,8 @@ def output_name_values(opt_dict) -> str:
     fresh snow / ice / firn, 11 roughness aging, 12 bias LWin, 13 WS factor, 14 bias T2, 15 center snow transfer,
     16 minimum snowfall, 17 / 18 rrr summer / winter, 19 / 20 T2 bias summer / winter (= bias T2 if not split),
     21 precip lapse rate [1/m], 22 precip peak elevation [m], 23 / 24 LWin offset summer / winter [W m-2] (= bias LWin
-    if not split). Oerlemans98: the old layout (0-16 with albedo aging instead of t_wet / t_dry / t_K)."""
+    if not split), 25 albedo refresh mass scale [kg m-2], 26 superimposed-ice albedo (runs from 12 Nov 2026 on).
+    Oerlemans98: the old layout (0-16 with albedo aging instead of t_wet / t_dry / t_K)."""
     o = [float(np.asarray(v)) if v is not None else np.nan for v in opt_dict]
     if Constants.albedo_method == "Oerlemans98":
         vals = [(o[0], 4), (o[2], 4), (o[1], 4), (o[3], 4), (o[4], 4), (o[5], 4), (o[8], 4), (o[9], 4), (o[10], 4),
@@ -625,6 +629,8 @@ def output_name_values(opt_dict) -> str:
         if len(o) > 26:
             split = np.isfinite(o[25]) and np.isfinite(o[26])
             vals += [(o[25] if split else o[12], 4), (o[26] if split else o[12], 4)]
+        if len(o) > 28:
+            vals += [(o[27], 4), (o[28], 4)]
     return "_".join(str(round(v, n)) for v, n in vals)
 
 

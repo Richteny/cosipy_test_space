@@ -181,6 +181,12 @@ def cosipy_core(DATA, indY, indX, GRID_RESTART=None, stake_names=None, stake_dat
         All calculated variables for one grid point.
     """
 
+    # Work on a shallow copy: T2, RH2 and LWin of DATA are replaced below by the bias-corrected fields. In main() each
+    # point gets its own selection, but a caller that reuses DATA (e.g. repeated runs in one process) would otherwise
+    # accumulate the biases from run to run. Shallow: the arrays are not copied, only the variable assignments are
+    # kept local.
+    DATA = DATA.copy(deep=False)
+
     # Declare locally for faster lookup
     dt = Constants.dt
     max_layers = Constants.max_layers
@@ -367,6 +373,11 @@ def cosipy_core(DATA, indY, indX, GRID_RESTART=None, stake_names=None, stake_dat
     use_srf = ("SRF" in DATA) and (Config.use_srf is True)
     use_ava = ("K_AVA" in DATA) and (Config.use_ava is True)
 
+    if Config.use_srf is True and "SRF" not in DATA:
+        print("WARNING: use_srf = true but no SRF in the forcing -> running without SRF")
+    if Config.use_ava is True and "K_AVA" not in DATA:
+        print("WARNING: use_ava = true but no K_AVA in the forcing -> running without K_AVA")
+
     def _per_step(name):
         a = np.atleast_1d(np.asarray(DATA[name].values, dtype="float64"))
         a = np.where(np.isfinite(a), a, 1.0)
@@ -484,6 +495,7 @@ def cosipy_core(DATA, indY, indX, GRID_RESTART=None, stake_names=None, stake_dat
             RAIN = RRR[t]-SNOWFALL*(density_fresh_snow/water_density) * 1000.0
         elif SNOWF is not None:
             SNOWFALL = SNOWF[t]
+            RAIN = 0.0          # SNOWFALL without RRR: no rain (RAIN = None crashed at the rain threshold below)
         elif RRR is not None:
             if precippartition_method == "Hantel2000":
                 # Else convert total precipitation [mm] to snowheight [m]; liquid/solid fraction
