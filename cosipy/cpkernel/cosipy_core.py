@@ -44,6 +44,42 @@ def wet_top_depth(height: np.ndarray, lwc: np.ndarray, threshold: float) -> floa
     return float(top[np.argmax(wet)])
 
 
+# Fresh snow density (fresh_snow_density_method in constants.toml; missing = "Vionnet12" = as before):
+#   "Vionnet12"        109 + 6 (T - T0) + 26 sqrt(U), min 50 (Crocus, Vionnet et al. 2012; COSIPY default). U = U2.
+#   "vanKampenhout17"  rho_T(T) + 266.86 (0.5 (1 + tanh(U10 / 5)))^8.8 (van Kampenhout et al. 2017, JAMES 9, 2583;
+#                      CLM5, EBFM). rho_T: Anderson (1976) above -15 deg C, the cold-inversion fit below. U10 = 10 m
+#                      wind. Denser than Vionnet12 in wind (5 m/s: ~160 vs ~110; 10 m/s: ~300 vs ~130 kg m-3 at -10 C).
+# Note: the albedo depth scale d* (albedo_mod_snow_depth) acts on snow HEIGHT. A denser fresh snow makes the same
+# snowfall thinner, so the calibrated d* shifts with the density scheme (in mass terms the depth scale is d* x rho).
+fresh_snow_density_method = str(getattr(Constants, "fresh_snow_density_method", "Vionnet12"))
+# Slush storage (percolation.py): runoff time scale t* = c1 + c2 exp(-c3 tan(slope)) [days] (Zuo & Oerlemans 1996;
+# Reijmer & Hock 2008; van Pelt et al. 2012)
+slush_storage = bool(getattr(Constants, "slush_storage", False))
+slush_runoff_c1 = float(getattr(Constants, "slush_runoff_c1", 0.5))
+slush_runoff_c2 = float(getattr(Constants, "slush_runoff_c2", 200.0))
+slush_runoff_c3 = float(getattr(Constants, "slush_runoff_c3", 133.0))
+drift_compaction = bool(getattr(Constants, "drift_compaction", False))
+
+
+def fresh_snow_density_vK17(T2: float, U10: float) -> float:
+    """Fresh snow density after van Kampenhout et al. (2017) [kg m-3]; T2 [K], U10 [m s-1]."""
+    Tc = T2 - 273.15
+    if Tc > 2.0:
+        rho_T = 50.0 + 1.7 * 17.0 ** 1.5
+    elif Tc > -15.0:
+        rho_T = 50.0 + 1.7 * (Tc + 15.0) ** 1.5
+    else:
+        rho_T = -3.8328 * Tc - 0.0333 * Tc ** 2
+    rho_W = 266.86 * (0.5 * (1.0 + np.tanh(U10 / 5.0))) ** 8.8
+    return float(rho_T + rho_W)
+
+
+def slush_runoff_timescale(slope_deg: float) -> float:
+    """Slush runoff time scale [s] for a surface slope [deg]."""
+    tanb = np.tan(np.radians(max(float(slope_deg), 0.0)))
+    return (slush_runoff_c1 + slush_runoff_c2 * np.exp(-slush_runoff_c3 * tanb)) * 86400.0
+
+
 def init_nan_array_1d(nt: int) -> np.ndarray:
     """Initialise and fill an array with NaNs.
     
@@ -363,6 +399,10 @@ def cosipy_core(DATA, indY, indX, GRID_RESTART=None, stake_names=None, stake_dat
     #U2 = DATA.U2.values
 
     U2 = DATA.U2.values * mult_factor_WS
+    # 10 m wind for the van Kampenhout fresh snow density and drift compaction: neutral log profile over fresh snow
+    # from the measurement height z (z0 = roughness_fresh_snow of constants.toml, mm -> m)
+    _z0_fs = float(Constants.roughness_fresh_snow) / 1000.0
+    U10 = U2 * (np.log(10.0 / _z0_fs) / np.log(float(z) / _z0_fs))
     #--------------------------------------------
     # Checks for optional input variables
     #--------------------------------------------
@@ -444,6 +484,13 @@ def cosipy_core(DATA, indY, indX, GRID_RESTART=None, stake_names=None, stake_dat
         SLOPE = DATA.SLOPE.values
     _elev = float(DATA["HGT"].values) #time constant!
 
+    # Slush runoff time scale of this point [s] (0 = no slush storage)
+    slush_timescale = 0.0
+    if slush_storage:
+        if 'SLOPE' not in DATA:
+            print("WARNING: slush_storage = true but no SLOPE in the forcing -> flat (t* = c1 + c2 days)")
+        slush_timescale = slush_runoff_timescale(float(np.asarray(SLOPE)))
+
     # Initial snow albedo and surface temperature for Bougamont et al. 2005 albedo
     surface_temperature = 270.0
     albedo_snow = albedo_fresh_snow
@@ -485,7 +532,10 @@ def cosipy_core(DATA, indY, indX, GRID_RESTART=None, stake_names=None, stake_dat
 
         # Calc fresh snow density
         if densification_method != 'constant':
-            density_fresh_snow = np.maximum(109.0+6.0*(T2[t]-273.16)+26.0*np.sqrt(U2[t]), 50.0)
+            if fresh_snow_density_method == "vanKampenhout17":
+                density_fresh_snow = fresh_snow_density_vK17(float(T2[t]), float(U10[t]))
+            else:
+                density_fresh_snow = np.maximum(109.0+6.0*(T2[t]-273.16)+26.0*np.sqrt(U2[t]), 50.0)
         else:
             density_fresh_snow = constant_density 
 
@@ -651,7 +701,7 @@ def cosipy_core(DATA, indY, indX, GRID_RESTART=None, stake_names=None, stake_dat
             )
 
         Q, refrozen_interface  = percolation(GRID, melt + condensation + RAIN/1000.0 + lwc_from_melted_layers, dt,
-                                             interface_water)
+                                             interface_water, slush_timescale)
 
         #--------------------------------------------
         # Refreezing
@@ -674,7 +724,7 @@ def cosipy_core(DATA, indY, indX, GRID_RESTART=None, stake_names=None, stake_dat
             accumulation = np.mean(annual_mass_balances)
             ACC_cum_year = 0.0
 
-        densification(GRID, SLOPE, dt, accumulation)
+        densification(GRID, SLOPE, dt, accumulation, float(U10[t]) if drift_compaction else 0.0)
 
         #--------------------------------------------
         # Calculate mass balance

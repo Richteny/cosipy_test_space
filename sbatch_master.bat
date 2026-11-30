@@ -1,7 +1,7 @@
 #!/bin/bash -l
 
 #SBATCH --job-name="Batch0"
-#SBATCH --qos=long
+#SBATCH --qos=short
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=20
 ##SBATCH --ntasks=40
@@ -26,7 +26,9 @@ conda activate pymc_env
 #module load anaconda/2019.07
 #export DASK_DISTRIBUTED__LOGGING__DISTRIBUTED="WARNING"
 
-python -u /data/scratch/richteny/thesis/cosipy_test_space/COSIPY.py
+python -u run_cosipy_from_list.py 0 DKM_exp-Q_list.csv
+
+#python -u /data/scratch/richteny/thesis/cosipy_test_space/COSIPY.py
 #python -u /data/scratch/richteny/thesis/cosipy_test_space/FAST_spotpy.py
 #python -u /data/scratch/richteny/thesis/cosipy_test_space/pymc_calibration.py
 #python -u /data/scratch/richteny/thesis/cosipy_test_space/synthetic_pymc_calibration.py
@@ -38,6 +40,7 @@ python -u /data/scratch/richteny/thesis/cosipy_test_space/COSIPY.py
 #python -u /data/scratch/richteny/thesis/cosipy_test_space/point_COSIPY.py
 #python -u /data/scratch/richteny/thesis/cosipy_test_space/point_LHS_surrogate_parameters.py
 
+#python -u /data/scratch/richteny/thesis/cosipy_test_space/run_percolation_test.py
 
 #python -u /data/scratch/richteny/thesis/cosipy_test_space/cosipy_run_fromlist.py "/data/scratch/richteny/for_emulator/Halji/LHS-narrow/LHS_Posterior_batch_0.csv"
 #python -u /data/scratch/richteny/thesis/cosipy_test_space/cosipy_run_fromlist.py "/data/scratch/richteny/for_emulator/Abramov/LHS-narrow/Abramov_LHS_Posterior_batch_0.csv"

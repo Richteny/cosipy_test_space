@@ -75,6 +75,15 @@ albedo_refresh_swe = 10.0 #0.0 = switched off, Bougamont05 refresh by snowfall m
 albedo_memory = true #new memory addition
 superimposed_ice = true # true: refreezing at the snow-ice interface + superimposed-ice albedo (refreezing.py); false = as before
 albedo_superimposed_ice = 0.355 # albedo of superimposed ice at the surface (fixed, not calibrated); albedo_ice is unchanged
+# --- 16 Nov 2026 switches (missing or false = identical to before). B_06 lists: A = as below; B = slush_storage true;
+# C = slush_storage true + fresh_snow_density_method "vanKampenhout17" + drift_compaction true.
+# run_cosipy_from_list.py stops if these do not match the list's "constants" column.
+slush_storage = false # store water above the first ice layer, drain with t* = c1 + c2 exp(-c3 tan slope) (van Pelt 2012)
+slush_runoff_c1 = 0.5 # days (Zuo & Oerlemans 1996; Reijmer & Hock 2008)
+slush_runoff_c2 = 200.0 # days
+slush_runoff_c3 = 133.0 # -
+fresh_snow_density_method = "Vionnet12" # "Vionnet12" (as before) or "vanKampenhout17" (wind-dependent, CLM5 / EBFM)
+drift_compaction = false # Crocus wind-drift compaction towards 350 kg m-3 (Vionnet 2012, van Kampenhout 2017)
 t_star_wet = 7.048785
 t_star_dry = 30
 t_star_K = 14

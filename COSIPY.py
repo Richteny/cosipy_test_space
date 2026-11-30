@@ -206,8 +206,16 @@ def main(lr_T=0.0, lr_RRR=None, lr_RH=0.0, RRR_factor=Constants.mult_factor_RRR,
         encoding[var] = dict(zlib=True, complevel=Config.compression_level)
     output_netcdf = set_output_netcdf_path()
     output_path = create_data_directory(path='output')
-    #version for parsed floats by hand here
-    results_output_name = output_netcdf.split('.nc')[0] + "_RRR-" + output_name_values(opt_dict) + f"_num{count}.nc"
+    # Run parameters: exact values as file attributes (param_<main() argument>, NaN = not set), read back by
+    # create_summary_lhs_alloutputs.py. File name: <output_prefix>_<start>-<end>_num<count>.nc; set
+    # output_name_params = true in config.toml [FILENAMES] for the old long name with "_RRR-<values>" (Windows
+    # paths > 260 characters).
+    IO.get_result().attrs.update(param_attrs(opt_dict))
+    IO.get_result().attrs["cosipy_run_number"] = str(count)
+    if bool(getattr(Config, "output_name_params", False)):
+        results_output_name = output_netcdf.split('.nc')[0] + "_RRR-" + output_name_values(opt_dict) + f"_num{count}.nc"
+    else:
+        results_output_name = output_netcdf.split('.nc')[0] + f"_num{count}.nc"
 
     IO.get_result().to_netcdf(os.path.join(output_path,results_output_name), encoding=encoding, mode='w')
     
@@ -605,6 +613,23 @@ def compute_scale_and_offset(min, max, n):
 def close_everything(scheduler):
     yield scheduler.retire_workers(workers=scheduler.workers, close_workers=True)
     yield scheduler.close()
+
+# opt_dict positions -> attribute names (= the COSIPY.main() arguments; lr_RRR = precip_lapse_rate)
+PARAM_ATTR_NAMES = ("RRR_factor", "alb_ice", "alb_snow", "alb_firn", "albedo_aging", "albedo_depth",
+                    "center_snow_transfer_function", "spread_snow_transfer_function", "roughness_fresh_snow",
+                    "roughness_ice", "roughness_firn", "aging_factor_roughness", "bias_LWIN", "WS_factor", "bias_T2",
+                    "t_wet", "t_dry", "t_K", "minimum_snowfall", "rrr_factor_summer", "rrr_factor_winter",
+                    "bias_T2_summer", "bias_T2_winter", "lr_RRR", "precip_peak_elevation", "bias_LWin_summer",
+                    "bias_LWin_winter", "albedo_refresh_swe", "albedo_superimposed_ice")
+
+
+def param_attrs(opt_dict) -> dict:
+    """{"param_<name>": value} for every opt_dict entry (float; NaN for None)."""
+    out = {}
+    for name, v in zip(PARAM_ATTR_NAMES, opt_dict):
+        out[f"param_{name}"] = float(np.asarray(v)) if v is not None else np.nan
+    return out
+
 
 def output_name_values(opt_dict) -> str:
     """Parameter values in the output file name, "_"-separated (parsed by create_summary_lhs_alloutputs.py).

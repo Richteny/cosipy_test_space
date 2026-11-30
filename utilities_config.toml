@@ -74,10 +74,10 @@ srf_model = true #false
 # CREATE STATIC FILE
 [create_static.paths]
 static_folder = "./data/static/"
-dem_path = "Urumqi/DEM/urumqi_nasadem_30km.tif"
-shape_path = "Urumqi/Shapefiles/UrumqiNo1_2016-dissolved.shp"
-output_file = "Urumqi/Urumqi_2016_static_30m_new.nc"
-output_file_crop = "Urumqi/Urumqi_2016_static_30m_crop_new.nc"
+dem_path = "Kolahoi/DEM/kolahoi_nasadem_30km.tif"
+shape_path = "Kolahoi/Shapefiles/Kolahoi_2017.shp"
+output_file = "Kolahoi/Kolahoi_2017_static_30m_new.nc"
+output_file_crop = "Kolahoi/Kolahoi_2017_static_30m_crop_new.nc"
 
 [create_static.coords]
 tile = true

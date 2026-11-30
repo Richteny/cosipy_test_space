@@ -80,6 +80,22 @@ FNAME_INDEX = {'rrr_factor': 0, 'alb_snow': 1, 'alb_ice': 2, 'alb_firn': 3, 't_w
                'bias_LWin_summer': 23, 'bias_LWin_winter': 24}
 # decimals of each position in the file name (LHS_COSIPY.output_name_values); all others 4
 FNAME_DECIMALS = {11: 6, 16: 6, 21: 6, 22: 1}
+# Runs from 16 Nov 2026 on: short file name <prefix>_<period>_num<id>.nc, parameters as exact file attributes
+# param_<COSIPY.main() argument> (COSIPY.param_attrs). Design column -> attribute; files with "_RRR-" in the name
+# are still parsed from the name.
+ATTR_NAME = {'rrr_factor': 'RRR_factor', 'alb_snow': 'alb_snow', 'alb_ice': 'alb_ice', 'alb_firn': 'alb_firn',
+             't_wet': 't_wet', 't_dry': 't_dry', 't_K': 't_K', 't_star_K': 't_K', 'albedo_depth': 'albedo_depth',
+             'roughness_fresh_snow': 'roughness_fresh_snow', 'roughness_ice': 'roughness_ice',
+             'roughness_firn': 'roughness_firn', 'aging_factor_roughness': 'aging_factor_roughness',
+             'bias_LWin': 'bias_LWIN', 'ws_factor': 'WS_factor', 'bias_T2': 'bias_T2',
+             'center_snow': 'center_snow_transfer_function', 'minimum_snowfall': 'minimum_snowfall',
+             'rrr_factor_summer': 'rrr_factor_summer', 'rrr_factor_winter': 'rrr_factor_winter',
+             'bias_T2_summer': 'bias_T2_summer', 'bias_T2_winter': 'bias_T2_winter',
+             'precip_lapse_rate': 'lr_RRR', 'precip_peak_elevation': 'precip_peak_elevation',
+             'bias_LWin_summer': 'bias_LWin_summer', 'bias_LWin_winter': 'bias_LWin_winter'}
+# seasonal pairs not set in a run -> the all-year value applies (as in the old file name)
+ATTR_FALLBACK = {'bias_T2_summer': 'bias_T2', 'bias_T2_winter': 'bias_T2',
+                 'bias_LWin_summer': 'bias_LWIN', 'bias_LWin_winter': 'bias_LWIN'}
 
 # ---------------- design ----------------------------------------------------------------------------------------
 df = pd.read_csv(DESIGN_CSV)
@@ -162,6 +178,32 @@ def parse_param_vals_from_filename(fname):
     return np.array([vals[FNAME_INDEX[c]] for c in param_cols])
 
 
+def read_param_vals_from_attrs(fp):
+    """parameter values in the order of param_cols from the file attributes (exact)."""
+    try:                                     # header only (fast); xarray would also decode the time axis
+        import netCDF4
+        with netCDF4.Dataset(fp) as d:
+            a = {k: d.getncattr(k) for k in d.ncattrs()}
+    except ImportError:
+        with xr.open_dataset(fp) as d:
+            a = dict(d.attrs)
+    vals = []
+    for c in param_cols:
+        key = ATTR_NAME[c]
+        v = float(a.get(f"param_{key}", np.nan))
+        if not np.isfinite(v) and key in ATTR_FALLBACK:
+            v = float(a.get(f"param_{ATTR_FALLBACK[key]}", np.nan))
+        vals.append(v)
+    return np.array(vals)
+
+
+def file_params(fp):
+    """-> (values in the order of param_cols, from_name). Old long names: from the name, else from the attributes."""
+    if "_RRR-" in fp.stem:
+        return parse_param_vals_from_filename(fp.stem), True
+    return read_param_vals_from_attrs(fp), False
+
+
 def parse_run_id_from_filename(fname):
     """COSIPY counts from 1, so _num{k} belongs to run_id k-1."""
     return int(fname.split("_num")[-1]) - 1
@@ -183,20 +225,28 @@ def find_row(df, cols, values, atol=5e-5):
     return None, None
 
 
-def match_file(name):
+def match_file(fp):
     """-> (global_id or None, status)."""
-    param_vals = parse_param_vals_from_filename(name)
+    name = fp.stem
     if MATCH == "params":
+        param_vals, _ = file_params(fp)
         gid, method = find_row(df_params, param_cols, param_vals)
         return (gid, "nomatch") if gid is None else (gid, method)
     gid = parse_run_id_from_filename(name) - ID_OFFSET
     if gid not in df_params.index:
         return None, "nomatch"
-    dec = np.array([FNAME_DECIMALS.get(FNAME_INDEX[c], 4) for c in param_cols])
+    param_vals, from_name = file_params(fp)
     raw = df_params.loc[gid, param_cols].values.astype(float)
-    design_vals = np.array([round(v, int(d)) for v, d in zip(raw, dec)])
-    diff = np.abs(design_vals - param_vals)
-    if (diff > 1.5 * 10.0 ** (-dec)).any():                  # one unit of the last decimal (+ float noise)
+    if from_name:
+        dec = np.array([FNAME_DECIMALS.get(FNAME_INDEX[c], 4) for c in param_cols])
+        design_vals = np.array([round(v, int(d)) for v, d in zip(raw, dec)])
+        diff = np.abs(design_vals - param_vals)
+        bad = diff > 1.5 * 10.0 ** (-dec)                    # one unit of the last decimal (+ float noise)
+    else:
+        diff = np.abs(raw - param_vals)                      # exact attributes: float noise only (ln / exp)
+        bad = ~np.isclose(raw, param_vals, rtol=1e-6, atol=1e-9)
+        diff = np.where(np.isfinite(diff), diff, np.inf)
+    if bad.any():
         print(f"PARAM MISMATCH {name}: largest difference in {param_cols[int(np.argmax(diff))]} "
               f"({diff.max():.5f}) -- wrong design file or ID_OFFSET?")
         df_params.at[gid, "param_mismatch"] = float(diff.max())
@@ -361,9 +411,9 @@ for fp in sorted(pathlib.Path(path).glob('*.nc')):
     name = str(fp.stem)
     csv_name = "tsla_" + name.lower() + ".csv"
     try:
-        gid, status = match_file(name)
-    except Exception:
-        print("EXCEPTION FOUND (file name not parsable):", fp.name)
+        gid, status = match_file(fp)
+    except Exception as e:
+        print(f"EXCEPTION FOUND (parameters not readable from name or attributes: {type(e).__name__}):", fp.name)
         continue
     if gid is None:
         if status == "nomatch":

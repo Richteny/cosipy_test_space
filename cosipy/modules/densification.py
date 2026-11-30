@@ -12,7 +12,23 @@ ice_density = Constants.ice_density
 rho_firn = Constants.rho_firn #500.0 (Kronenberg et al. 2022)
 rho_max_dm = Constants.rho_max_dm #300.0 (calibrated for Abramov, EBFM default 175.0)
 
-def densification(GRID, SLOPE, dt, accumulation):
+# Wind-drift compaction (drift_compaction = true in constants.toml; false = identical to before). Crocus scheme
+# (Vionnet et al. 2012, GMD 5, 773; after Guyomarc'h & Merindol 1998) in the simplified form of van Kampenhout et al.
+# (2017, JAMES 9, 2583; CLM5) and EBFM: constant grain size / spherical grains, so the mobility index depends on
+# density only. Snow near the surface is compacted towards 350 kg m-3 while the wind can drift it:
+#   MO = -0.069 + 0.66 (1.25 - 0.0042 (max(rho, 50) - 50))           mobility index
+#   SI = -2.868 exp(-0.085 U) + 1 + MO                                  driftability (> 0: drift)
+#   z_i = sum over the layers above of h (3.25 - SI)                    pseudo depth (hardened layers shelter)
+#   gamma = max(0, SI exp(-z_i / 0.1)),  d rho / dt = (350 - rho) gamma / tau,  tau = 48 h
+# U is the 10 m wind (van Kampenhout); cosipy_core passes U2 extrapolated to 10 m (neutral log profile over fresh
+# snow). Integrated exactly over the step (no overshoot of 350). Only dry snow (no liquid water) drifts.
+# EBFM uses tau = 2 x 48 h; 48 h is the published value (Vionnet 2012, van Kampenhout 2017).
+drift_compaction = bool(getattr(Constants, "drift_compaction", False))
+DRIFT_RHO_MAX = 350.0
+DRIFT_TAU = 48.0 * 3600.0
+
+
+def densification(GRID, SLOPE, dt, accumulation, wind10=0.0):
     """Apply densification to the snowpack.
 
     Implemented densification methods:
@@ -57,6 +73,31 @@ def densification(GRID, SLOPE, dt, accumulation):
             f'{", ".join(densification_allowed)}',
         )
         raise ValueError(" ".join(error_msg))
+
+    if drift_compaction and densification_method != 'constant' and wind10 > 0.0:
+        method_drift(GRID, dt, float(wind10))
+
+
+@njit
+def method_drift(GRID, dt, wind10):
+    """Wind-drift compaction of the near-surface snow (Vionnet et al. 2012; van Kampenhout et al. 2017); see top."""
+    rho = np.asarray(GRID.get_density())
+    h = np.asarray(GRID.get_height())
+    lwc = np.asarray(GRID.get_liquid_water_content())
+    icf = np.asarray(GRID.get_ice_fraction())
+    drho = np.zeros_like(rho)
+    wind_term = -2.868 * np.exp(-0.085 * wind10) + 1.0
+    z_i = 0.0
+    for i in range(len(rho)):
+        if rho[i] >= snow_ice_threshold or z_i > 1.0:      # ice, or too deep (gamma < exp(-10))
+            break
+        mo = -0.069 + 0.66 * (1.25 - 0.0042 * (max(rho[i], 50.0) - 50.0))
+        si = wind_term + mo
+        if si > 0.0 and lwc[i] == 0.0 and rho[i] < DRIFT_RHO_MAX:
+            gamma = si * np.exp(-z_i / 0.1)
+            drho[i] = (DRIFT_RHO_MAX - rho[i]) * (1.0 - np.exp(-dt * gamma / DRIFT_TAU))
+        z_i += h[i] * (3.25 - si)
+    _apply_compaction(GRID, rho, drho, h, icf, lwc)
 
 
 @njit

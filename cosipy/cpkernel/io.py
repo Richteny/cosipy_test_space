@@ -599,6 +599,13 @@ class IOClass:
         self.RESULT.attrs["Albedo_mod_snow_depth"] = albedo_mod_snow_depth
         self.RESULT.attrs["Albedo_refresh_swe"] = float(getattr(Constants, "albedo_refresh_swe", 0.0))  # 0 = depth-weighted reset
         self.RESULT.attrs["Albedo_memory"] = int(bool(getattr(Constants, "albedo_memory", False)))  # 1 = memory of the surface below fresh snow (Oerlemans & Knap depth term, d* = albedo_mod_snow_depth)
+        self.RESULT.attrs["Superimposed_ice"] = int(bool(getattr(Constants, "superimposed_ice", False)))
+        self.RESULT.attrs["Fresh_snow_density_method"] = str(getattr(Constants, "fresh_snow_density_method", "Vionnet12"))
+        self.RESULT.attrs["Drift_compaction"] = int(bool(getattr(Constants, "drift_compaction", False)))
+        self.RESULT.attrs["Slush_storage"] = int(bool(getattr(Constants, "slush_storage", False)))
+        self.RESULT.attrs["Slush_runoff_c1_days"] = float(getattr(Constants, "slush_runoff_c1", 0.5))
+        self.RESULT.attrs["Slush_runoff_c2_days"] = float(getattr(Constants, "slush_runoff_c2", 200.0))
+        self.RESULT.attrs["Slush_runoff_c3"] = float(getattr(Constants, "slush_runoff_c3", 133.0))
         self.RESULT.attrs["Roughness_fresh_snow"] = roughness_fresh_snow
         self.RESULT.attrs["Roughness_ice"] = roughness_ice
         self.RESULT.attrs["Roughness_firn"] = roughness_firn

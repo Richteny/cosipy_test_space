@@ -27,7 +27,8 @@ pore_closeoff_density = Constants.pore_closeoff_density
 #        - the heat conducted into the ice over the time step, k (T0 - T) / (h / 2) dt, with the interface at 0 deg C
 #          and the layer's own conductivity (the interface temperature gradient limits the rate: Wakahama et al.
 #          1976, as used by Wright et al. 2005); this keeps the rate independent of the ice layer thickness.
-#      The rest runs off as before (no ponding / slush storage).
+#      The rest runs off as before, or, with slush_storage = true, is stored above the ice (percolation.py) and
+#      reaches the interface again in later steps (delayed refreezing).
 #   2. superimposition: a snow layer lying directly on the ice that refreezing in this step has brought to pore
 #      close-off (830 kg m-3, impermeable as in GEMB, Gardner et al. 2023) becomes ice (mass conserved, height
 #      reduced to ice density); EBFM (van Pelt et al. 2012) likewise lets refreezing raise layers up to ice density.
