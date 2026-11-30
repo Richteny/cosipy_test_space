@@ -58,13 +58,13 @@ KWARG = {"rrr_factor_summer": "rrr_factor_summer", "rrr_factor_winter": "rrr_fac
          "bias_T2_winter": "bias_T2_winter", "bias_LWin": "bias_LWIN", "bias_LWin_summer": "bias_LWin_summer",
          "bias_LWin_winter": "bias_LWin_winter", "precip_lapse_rate": "lr_RRR",
          "precip_peak_elevation": "precip_peak_elevation",
-         "t_star_dry": "t_dry", "alb_ice": "alb_ice",
+         "t_star_dry": "t_dry", "alb_ice": "alb_ice", "alb_ice_dry": "alb_ice_dry", "ice_wet_window_h": "ice_wet_window_h",
          "albedo_superimposed_ice": "albedo_superimposed_ice", "albedo_refresh_swe": "albedo_refresh_swe",
          "center_snow_transfer_function": "center_snow_transfer_function",   # phase offset on Ding T0 [K], < 0 = more rain
          "roughness_fresh_snow": "roughness_fresh_snow"}                     # mm, opt_dict[8] (Moelg12 roughness)
 LOG_COLS = []               # list columns stored in log space (exp() applied); [] = all linear (B_05 lists)
 POSITIVE = ["rrr_factor_summer", "rrr_factor_winter", "ws_factor", "albedo_depth", "t_wet", "t_star_dry"]
-WATCH_CONSTANTS = ["albedo_ice", "albedo_superimposed_ice", "superimposed_ice", "t_star_dry", "minimum_snowfall",
+WATCH_CONSTANTS = ["albedo_ice", "albedo_ice_dry", "ice_wet_window_h", "albedo_superimposed_ice", "superimposed_ice", "t_star_dry", "minimum_snowfall",
                    "albedo_refresh_swe", "preferential_percolation_method", "slush_storage",
                    "fresh_snow_density_method", "drift_compaction"]
 # list column "constants": the constants.toml switches this list needs (e.g. "slush_storage=true"); the run stops

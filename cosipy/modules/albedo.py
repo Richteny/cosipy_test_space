@@ -55,6 +55,12 @@ MEMORY_MERGE_DEPTH_FACTOR = 3.0
 # (default from constants.toml, calibratable through opt_dict[28]; albedo_ice itself is unchanged). No model precedent was found for a separate
 # superimposed-ice albedo; the value is set from Landsat (Dongkemadi tongue after refreezing events, ~0.45-0.6).
 albedo_superimposed_ice = float(getattr(Constants, "albedo_superimposed_ice", 0.6))
+# Dry-season ice (albedo_ice_dry in constants.toml, 22 Nov 2026): at glaciers where bare ice is exposed in winter
+# (Dongkemadi, Guliya, InteriorGlacier) the ice is brighter when it has not melted recently (sublimation-exposed,
+# Landsat/S2 hand-labelled winter scenes) than in the melt season (meltwater, melt-exposed impurities). Bare ice
+# (and the surface below thin snow) has albedo_ice_dry when the surface has not melted within ice_wet_window_h hours
+# (cosipy_core.py keeps the time since the last surface melt), albedo_ice otherwise. albedo_ice_dry <= 0 = off:
+# albedo_ice always, as before. Superimposed ice keeps albedo_superimposed_ice.
 # Snow albedo on bare ice (Bougamont05; bug fix 27 Oct 2026, always on). The snow albedo is a state carried from step
 # to step. While the surface is bare ice it used to keep the value the last snow had when it melted away (often aged,
 # ~0.5-0.6). With the mass-weighted refresh (albedo_refresh_swe > 0) a new snowfall on the ice then only refreshed that
@@ -68,7 +74,7 @@ albedo_superimposed_ice = float(getattr(Constants, "albedo_superimposed_ice", 0.
 
 def updateAlbedo(
     GRID, surface_temperature: float, albedo_snow: float, opt_dict=None, fresh_swe: float = 0.0,
-    memory_state=None, superimposed: bool = False) -> tuple:
+    memory_state=None, superimposed: bool = False, ice_dry: bool = False) -> tuple:
     """Update the surface albedo.
 
     Implemented albedo methods:
@@ -85,6 +91,7 @@ def updateAlbedo(
         memory_state (list): [stored snow albedo below the fresh layer (nan = none), fresh-layer SWE [kg m-2],
             fresh-layer height [m]]; updated in place (albedo memory, Bougamont05 only; None = off).
         superimposed: superimposed ice at the top of the ice -> albedo_superimposed_ice replaces the ice albedo.
+        ice_dry: no surface melt within ice_wet_window_h -> albedo_ice_dry replaces the ice albedo (if > 0).
 
     Returns:
         tuple[float,float]: Updated surface albedo and snow albedo.
@@ -123,6 +130,11 @@ def updateAlbedo(
     # Surface below thin snow: the ice albedo of this run (opt_dict or constants.toml). Before 12 Nov 2026 this was
     # None, so get_albedo_with_decay fell back to the module-level Constants.albedo_ice: with opt_dict (calibration)
     # the calibrated alb_ice only reached bare ice, while thin snow blended towards the constants.toml value.
+    a_dry = float(getattr(Constants, "albedo_ice_dry", -1.0))
+    if opt_dict is not None and len(opt_dict) > 29 and opt_dict[29] is not None:   # 29: per-run dry ice albedo
+        a_dry = float(opt_dict[29])
+    if ice_dry and a_dry > 0.0:
+        albedo_ice = a_dry
     albedo_below = albedo_ice
     if superimposed:
         albedo_ice = si_albedo

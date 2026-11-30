@@ -503,6 +503,14 @@ def cosipy_core(DATA, indY, indX, GRID_RESTART=None, stake_names=None, stake_dat
     # the top of the ice; while >= SI_MIN_MWE the ice surface has albedo_superimposed_ice. Not in the restart file.
     si_mwe = 0.0
     SI_MIN_MWE = 0.001        # 1 kg m-2 (~1 mm of ice): fixed, not calibrated
+    # Dry-season ice albedo (albedo_ice_dry in constants.toml, see albedo.py): hours since the last time step with
+    # surface melt (> ICE_MELT_MIN m w.e.); the ice is "dry" after ice_wet_window_h hours without melt. Starts dry;
+    # not in the restart file.
+    hours_since_melt = 1.0e9
+    ICE_WET_H = float(getattr(Constants, "ice_wet_window_h", 24.0))
+    if opt_dict is not None and len(opt_dict) > 30 and opt_dict[30] is not None:   # 30: per-run wet window [h]
+        ICE_WET_H = float(opt_dict[30])
+    ICE_MELT_MIN = 1.0e-5     # m w.e. per time step (0.01 mm): fixed, not calibrated
 
     if Config.stake_evaluation:
         # Create pandas dataframe for stake evaluation
@@ -592,7 +600,8 @@ def cosipy_core(DATA, indY, indX, GRID_RESTART=None, stake_names=None, stake_dat
         # snowfall mass of this step [kg m-2] for the albedo refresh (SNOWFALL is snow height after SRF x K_AVA)
         fresh_swe = float(SNOWFALL * density_fresh_snow) if SNOWFALL > 0.0 else 0.0
         alpha, albedo_snow = updateAlbedo(GRID,surface_temperature,albedo_snow,opt_dict,fresh_swe,albedo_memory_state,
-                                          superimposed_ice and si_mwe >= SI_MIN_MWE)
+                                          superimposed_ice and si_mwe >= SI_MIN_MWE,
+                                          hours_since_melt > ICE_WET_H)
 
         #--------------------------------------------
         # Update roughness length
@@ -664,6 +673,7 @@ def cosipy_core(DATA, indY, indX, GRID_RESTART=None, stake_names=None, stake_dat
 
         # Convert melt energy to m w.e.q.
         melt = melt_energy * dt / (1000 * lat_heat_melting)
+        hours_since_melt = 0.0 if melt > ICE_MELT_MIN else hours_since_melt + dt / 3600.0
 
         # Remove melt [m w.e.q.]
         if superimposed_ice:

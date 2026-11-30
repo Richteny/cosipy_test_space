@@ -73,6 +73,8 @@ def main(lr_T=0.0, lr_RRR=None, lr_RH=0.0, RRR_factor=Constants.mult_factor_RRR,
          precip_peak_elevation = None,
          albedo_refresh_swe = float(getattr(Constants, "albedo_refresh_swe", 0.0)),
          albedo_superimposed_ice = float(getattr(Constants, "albedo_superimposed_ice", 0.6)),
+         alb_ice_dry = float(getattr(Constants, "albedo_ice_dry", -1.0)),
+         ice_wet_window_h = float(getattr(Constants, "ice_wet_window_h", 24.0)),
          count=""):
 
     Config()
@@ -107,7 +109,8 @@ def main(lr_T=0.0, lr_RRR=None, lr_RH=0.0, RRR_factor=Constants.mult_factor_RRR,
                 bias_T2_summer, bias_T2_winter,   # 21, 22: seasonal T2 bias (JJAS / Oct-May); both set -> replace bias_T2
                 float(lr_RRR), float(precip_peak_elevation),   # 23, 24: precipitation profile (applied in main)
                 bias_LWin_summer, bias_LWin_winter,  # 25, 26: seasonal LWin offset (JJAS / Oct-May); both set -> replace bias_LWin
-                float(albedo_refresh_swe), float(albedo_superimposed_ice))  # 27, 28: albedo refresh mass scale [kg m-2], superimposed-ice albedo
+                float(albedo_refresh_swe), float(albedo_superimposed_ice),  # 27, 28: albedo refresh mass scale [kg m-2], superimposed-ice albedo
+                float(alb_ice_dry), float(ice_wet_window_h))  # 29, 30: dry-season ice albedo (<= 0: off, alb_ice always), wet window [h]
     #0 to 5 - base, 6 center snow , 7 spreadsnow, 8 to 10 roughness length 
     #opt_dict=None
     lapse_T = float(lr_T)
@@ -620,7 +623,8 @@ PARAM_ATTR_NAMES = ("RRR_factor", "alb_ice", "alb_snow", "alb_firn", "albedo_agi
                     "roughness_ice", "roughness_firn", "aging_factor_roughness", "bias_LWIN", "WS_factor", "bias_T2",
                     "t_wet", "t_dry", "t_K", "minimum_snowfall", "rrr_factor_summer", "rrr_factor_winter",
                     "bias_T2_summer", "bias_T2_winter", "lr_RRR", "precip_peak_elevation", "bias_LWin_summer",
-                    "bias_LWin_winter", "albedo_refresh_swe", "albedo_superimposed_ice")
+                    "bias_LWin_winter", "albedo_refresh_swe", "albedo_superimposed_ice", "alb_ice_dry",
+                    "ice_wet_window_h")
 
 
 def param_attrs(opt_dict) -> dict:

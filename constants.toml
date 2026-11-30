@@ -68,17 +68,19 @@ rho_firn = 500.0 #Switch
 rho_max_dm = 300.0 #EBFM default 175.0
 albedo_fresh_snow = 0.88 #0.793451 #0.85
 albedo_firn = 0.5
-albedo_ice = 0.355
+albedo_ice = 0.32
 albedo_mod_snow_aging = 18.038579229329066
 albedo_mod_snow_depth = 1.676463
 albedo_refresh_swe = 10.0 #0.0 = switched off, Bougamont05 refresh by snowfall mass [kg m-2] (FSM, Essery 2015); 0 = depth-weighted reset with albedo_mod_snow_depth
 albedo_memory = true #new memory addition
 superimposed_ice = true # true: refreezing at the snow-ice interface + superimposed-ice albedo (refreezing.py); false = as before
-albedo_superimposed_ice = 0.355 # albedo of superimposed ice at the surface (fixed, not calibrated); albedo_ice is unchanged
+albedo_superimposed_ice = 0.6 # albedo of superimposed ice at the surface (fixed, not calibrated); albedo_ice is unchanged
+albedo_ice_dry = 0.38 # dry-season ice albedo: bare ice without surface melt within ice_wet_window_h hours (<= 0: off, albedo_ice always). Per glacier (B_02 ice_22, mean of the ice pixels, 30 Nov 2026) albedo_ice / albedo_ice_dry: Dongkemadi 0.32 / 0.38, Guliya 0.32 / 0.35, InteriorGlacier 0.35 / 0.39; dry off (-1): Abramov 0.19, Bordu 0.19, Urumqi 0.19, Kolahoi 0.19, Halji 0.18, Mera 0.22, ParlungNo4 0.26
+ice_wet_window_h = 24.0 # hours after the last surface melt during which bare ice keeps albedo_ice (melt level)
 # --- 16 Nov 2026 switches (missing or false = identical to before). B_06 lists: A = as below; B = slush_storage true;
 # C = slush_storage true + fresh_snow_density_method "vanKampenhout17" + drift_compaction true.
 # run_cosipy_from_list.py stops if these do not match the list's "constants" column.
-slush_storage = false # store water above the first ice layer, drain with t* = c1 + c2 exp(-c3 tan slope) (van Pelt 2012)
+slush_storage = true # store water above the first ice layer, drain with t* = c1 + c2 exp(-c3 tan slope) (van Pelt 2012)
 slush_runoff_c1 = 0.5 # days (Zuo & Oerlemans 1996; Reijmer & Hock 2008)
 slush_runoff_c2 = 200.0 # days
 slush_runoff_c3 = 133.0 # -
